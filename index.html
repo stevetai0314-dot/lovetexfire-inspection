@@ -31,13 +31,6 @@
       background: white;
     }
     input[type="text"]:focus { border-color: #e53e3e; }
-    select {
-      width: 100%; padding: 14px 16px; font-size: 16px;
-      border: 2px solid #e2e8f0; border-radius: 12px;
-      outline: none; margin-top: 6px; background: white; color: #1a202c;
-    }
-    select:focus { border-color: #e53e3e; }
-    .setup-hint { color: #c53030; font-size: 13px; margin-top: 8px; display: none; }
 
     .btn-primary {
       padding: 15px; font-size: 16px; font-weight: 600;
@@ -203,11 +196,8 @@
     <p>Quét mã QR tại hiện trường để ghi lại kết quả kiểm tra</p>
   </div>
   <div>
-    <label for="inspector-select">Tên nhân viên kiểm tra</label>
-    <select id="inspector-select">
-      <option value="">Đang tải danh sách…</option>
-    </select>
-    <div class="setup-hint" id="inspector-hint">Danh sách trống, vui lòng liên hệ quản trị viên / 請聯絡管理員</div>
+    <label for="inspector-input">Tên nhân viên kiểm tra</label>
+    <input type="text" id="inspector-input" placeholder="Nhập tên của bạn" maxlength="20" autocomplete="off">
   </div>
   <button class="btn-primary" onclick="startInspection()">Bắt đầu kiểm tra</button>
 </div>
@@ -300,42 +290,11 @@
     } catch (e) { /* 使用快取版本 */ }
   }
 
-  // ── 巡檢人員名單 ──
-  async function loadInspectors() {
-    const cached = localStorage.getItem('inspectors_cache');
-    if (cached) renderInspectors(JSON.parse(cached));
-    try {
-      const res = await fetch(SHEET_URL + '?action=inspectors');
-      const json = await res.json();
-      if (json.status === 'ok' && Array.isArray(json.inspectors)) {
-        localStorage.setItem('inspectors_cache', JSON.stringify(json.inspectors));
-        renderInspectors(json.inspectors);
-        return;
-      }
-    } catch (e) { /* 離線用快取 */ }
-    if (!cached) renderInspectors([]);
-  }
-
-  function renderInspectors(list) {
-    const sel = document.getElementById('inspector-select');
-    const hint = document.getElementById('inspector-hint');
-    const keep = sel.value || localStorage.getItem('inspector') || '';
-    if (list.length === 0) {
-      sel.innerHTML = '<option value="">— 請聯絡管理員 —</option>';
-      hint.style.display = 'block';
-      return;
-    }
-    hint.style.display = 'none';
-    sel.innerHTML = '<option value="">— Chọn tên / 選擇姓名 —</option>' +
-      list.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
-    if (list.includes(keep)) sel.value = keep;
-  }
-
   // ── 啟動 ──
   function startInspection() {
-    const sel = document.getElementById('inspector-select');
-    const name = sel.value.trim();
-    if (!name) { sel.focus(); return; }
+    const input = document.getElementById('inspector-input');
+    const name = input.value.trim();
+    if (!name) { input.focus(); return; }
     localStorage.setItem('inspector', name);
     document.getElementById('name-display').textContent = name;
     showScreen('scan-screen');
@@ -672,7 +631,12 @@
   }
 
   // ── 初始化 ──
-  loadInspectors();
+  const saved = localStorage.getItem('inspector');
+  if (saved) document.getElementById('inspector-input').value = saved;
+  document.getElementById('inspector-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') startInspection();
+  });
+
   loadWhitelist();
 </script>
 </body>

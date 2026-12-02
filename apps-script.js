@@ -28,7 +28,6 @@ const EQUIPMENT = {
 
 const ISSUE_SHEET = '異常處理';
 const ISSUE_HEADERS = ['記錄ID', '發現時間', '設備', '地點', 'NG 項目', 'NG 原因', '巡檢人', '負責人', '處理內容', '處理日', '狀態'];
-const INSPECTOR_SHEET = '巡檢人員';
 const WHITELIST_SHEET = '白名單';
 const WHITELIST_CACHE_KEY = 'whitelist_v2';
 
@@ -40,11 +39,6 @@ function doGet(e) {
       const list = readColumnA(WHITELIST_SHEET);
       if (list === null) return jsonOut({ status: 'error', message: '找不到白名單分頁' });
       return jsonOut({ status: 'ok', whitelist: list });
-    }
-    if (action === 'inspectors') {
-      const list = readColumnA(INSPECTOR_SHEET, true);
-      if (list === null) return jsonOut({ status: 'error', message: '找不到巡檢人員分頁' });
-      return jsonOut({ status: 'ok', inspectors: list });
     }
   } catch (err) {
     return jsonOut({ status: 'error', message: err.toString() });
@@ -76,11 +70,6 @@ function doPost(e) {
       return jsonOut({ status: 'rejected', message: '地點不在白名單: ' + location });
     }
 
-    const inspectors = readColumnA(INSPECTOR_SHEET, true);
-    if (inspectors === null) return jsonOut({ status: 'error', message: '找不到巡檢人員分頁，請先執行 migrateV2' });
-    if (inspectors.indexOf(inspector) === -1) {
-      return jsonOut({ status: 'rejected', message: '巡檢人不在名單: ' + inspector });
-    }
 
     // 新格式用 answers；舊版只有 checklist
     const answers = Array.isArray(data.answers) ? data.answers
@@ -217,14 +206,6 @@ function migrateV2() {
     Logger.log('「異常處理」已存在，略過');
   }
 
-  if (!ss.getSheetByName(INSPECTOR_SHEET)) {
-    const s = ss.insertSheet(INSPECTOR_SHEET);
-    s.getRange(1, 1, 3, 1).setValues([['姓名'], ['吳浩'], ['Hạnh']]);
-    s.getRange(1, 1).setFontWeight('bold');
-    Logger.log('已建立「巡檢人員」分頁，預填：吳浩、Hạnh');
-  } else {
-    Logger.log('「巡檢人員」已存在，略過');
-  }
 
   CacheService.getScriptCache().remove(WHITELIST_CACHE_KEY);
   Logger.log('migrateV2 完成');
