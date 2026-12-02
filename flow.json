@@ -31,8 +31,8 @@
     "ng_reason": "任一項 NG 時必填，至少 2 個字"
   },
   "validation": {
-    "frontend": "白名單比對（未載入時擋下）、巡檢人下拉選單",
-    "backend": "白名單（CacheService 10 分鐘）+ 巡檢人員名單 + 檢查項目數量",
+    "frontend": "白名單比對（未載入時擋下）",
+    "backend": "白名單（CacheService 10 分鐘）+ 檢查項目數量；巡檢人姓名自由輸入不驗證",
     "reject_action": "回 status:rejected，前端標記 rejected:true、停止重試、紅點顯示原因"
   },
   "dedupe": {
@@ -49,12 +49,11 @@
   "gas": {
     "routing": "由設備類型決定寫入哪個工作表",
     "timezone": "UTC+7 Vietnam",
-    "get_actions": ["whitelist", "inspectors"],
+    "get_actions": ["whitelist"],
     "sheets": {
       "消防栓": "消防栓記錄",
       "滅火器": "滅火器記錄",
       "異常": "異常處理（後端寫 A–G、K=未結案；H–J 主管手填）",
-      "人員": "巡檢人員（A 欄姓名，第 1 列標題）",
       "白名單": "白名單（A 欄 QR 內容）"
     },
     "one_time": ["migrateV2()", "dedupeExisting()"]
