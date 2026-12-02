@@ -515,8 +515,11 @@
   // 只送伺服器需要的欄位（不送 synced / rejected 等本機狀態）
   function toPayload(r) {
     const p = { id: r.id, inspector: r.inspector, location: r.location, type: r.type, timestamp: r.timestamp };
-    if (Array.isArray(r.answers)) { p.answers = r.answers; p.ngReason = r.ngReason || ''; }
-    else p.checklist = r.checklist;  // 舊版記錄
+    if (Array.isArray(r.answers)) {
+      p.answers = r.answers;
+      p.ngReason = r.ngReason || '';
+      p.checklist = r.answers;  // 相容舊版後端（Apps Script 還沒更新時也能寫入）
+    } else p.checklist = r.checklist;  // 舊版記錄
     return p;
   }
 
