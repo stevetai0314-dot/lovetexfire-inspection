@@ -1,45 +1,62 @@
 {
   "app": "lovetexfire-inspection",
+  "version": "v2",
   "description": "工廠消防設備巡檢系統，QR Code 掃描觸發，越南文介面",
   "url": "https://stevetai0314-dot.github.io/lovetexfire-inspection/",
   "tech": {
     "frontend": "Vanilla HTML/JS + html5-qrcode v2.3.8, GitHub Pages",
-    "backend": "Google Apps Script",
-    "storage": "Google Sheets + localStorage (synced flag)"
+    "backend": "Google Apps Script（LockService 序列化寫入）",
+    "storage": "Google Sheets + localStorage (synced / rejected flag)"
   },
   "equipment_types": [
     {
       "type": "消防栓",
       "qr_prefix": "消防栓-",
       "qr_example": "消防栓-1F-走廊A",
-      "checklist_items": 3,
-      "sheet": "消防栓"
+      "checklist_items": ["門可開/無障礙物", "有水帶/噴頭", "外箱清潔"],
+      "sheet": "消防栓記錄",
+      "columns": ["時間", "巡檢人", "地點", "門可開/無障礙物", "有水帶/噴頭", "外箱清潔", "伺服器時間", "NG 原因", "記錄ID"]
     },
     {
       "type": "滅火器",
       "qr_prefix": "滅火器-",
       "qr_example": "滅火器-1F-走廊A",
-      "checklist_items": 1,
-      "sheet": "滅火器"
+      "checklist_items": ["壓力表正常"],
+      "sheet": "滅火器記錄",
+      "columns": ["時間", "巡檢人", "地點", "壓力表正常", "伺服器時間", "NG 原因", "記錄ID"]
     }
   ],
-  "qr_validation": {
-    "method": "whitelist",
-    "reject_action": "顯示錯誤訊息，等待重新掃描"
+  "checklist_ui": {
+    "answer": "每項 OK ✓ / NG ✗ 兩顆按鈕，預設未選，全部選完才能送出",
+    "ng_reason": "任一項 NG 時必填，至少 2 個字"
+  },
+  "validation": {
+    "frontend": "白名單比對（未載入時擋下）",
+    "backend": "白名單（CacheService 10 分鐘）+ 檢查項目數量；巡檢人姓名自由輸入不驗證",
+    "reject_action": "回 status:rejected，前端標記 rejected:true、停止重試、紅點顯示原因"
+  },
+  "dedupe": {
+    "key": "記錄ID（前端 Date.now()）",
+    "backend": "鎖內用 TextFinder 查記錄ID欄，已存在回 {status:'ok', dup:true}",
+    "frontend": "syncPending 防重入旗標 + upload 15 秒逾時"
   },
   "offline_queue": {
     "strategy": "synced-flag",
-    "note": "紀錄保留在 localStorage，用 synced:false/true 標記狀態，可顯示歷史",
-    "auto_sync_on": "window.online",
+    "note": "紀錄保留在 localStorage，用 synced / rejected 標記狀態；重送安全（後端去重）",
+    "auto_sync_on": ["startInspection", "window.online"],
     "manual_sync": "manualSync() 按鈕"
   },
   "gas": {
     "routing": "由設備類型決定寫入哪個工作表",
     "timezone": "UTC+7 Vietnam",
+    "get_actions": ["whitelist"],
     "sheets": {
-      "消防栓": "消防栓巡檢紀錄",
-      "滅火器": "滅火器巡檢紀錄"
-    }
+      "消防栓": "消防栓記錄",
+      "滅火器": "滅火器記錄",
+      "異常": "異常處理（後端寫 A–G、K=未結案；H–J 主管手填）",
+      "白名單": "白名單（A 欄 QR 內容）"
+    },
+    "one_time": ["migrateV2()", "dedupeExisting()"]
   },
   "languages": ["vi"]
 }

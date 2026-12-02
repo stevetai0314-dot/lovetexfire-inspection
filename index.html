@@ -101,6 +101,9 @@
     }
     .sync-dot.ok   { background: #68d391; }
     .sync-dot.wait { background: #f6ad55; }
+    .sync-dot.rejected { background: #e53e3e; }
+    .log-ng { font-size: 11px; font-weight: 700; color: #c53030; margin-top: 2px; }
+    .log-reject { font-size: 11px; color: #c53030; margin-top: 2px; }
 
     .empty-state { text-align: center; color: #cbd5e0; padding: 30px 0; font-size: 14px; }
 
@@ -142,17 +145,32 @@
     .check-items { display: flex; flex-direction: column; gap: 10px; margin-bottom: 24px; }
 
     .check-item {
-      display: flex; align-items: flex-start; gap: 14px;
-      background: #f7f8fa; border-radius: 14px; padding: 16px;
-      cursor: pointer; border: 2px solid transparent;
+      background: #f7f8fa; border-radius: 14px; padding: 14px 16px;
+      border: 2px solid transparent;
       transition: border-color 0.15s, background 0.15s;
     }
-    .check-item:has(input:checked) { background: #f0fff4; border-color: #68d391; }
+    .check-item.ok      { background: #f0fff4; border-color: #68d391; }
+    .check-item.ng      { background: #fff5f5; border-color: #fc8181; }
+    .check-item.missing { border-color: #f6ad55; background: #fffbeb; }
 
-    .check-item input[type="checkbox"] {
-      width: 22px; height: 22px; flex-shrink: 0;
-      margin-top: 2px; accent-color: #38a169;
+    .ans-row { display: flex; gap: 10px; margin-top: 12px; }
+    .ans-btn {
+      flex: 1; padding: 12px; font-size: 15px; font-weight: 700;
+      border-radius: 10px; border: 2px solid #e2e8f0; background: white; color: #718096;
+      cursor: pointer;
     }
+    .ans-btn.ok.selected { background: #38a169; border-color: #38a169; color: white; }
+    .ans-btn.ng.selected { background: #e53e3e; border-color: #e53e3e; color: white; }
+
+    .ng-box { display: none; margin-bottom: 20px; }
+    .ng-box.active { display: block; }
+    .ng-box textarea {
+      width: 100%; min-height: 80px; padding: 12px 14px; font-size: 16px;
+      border: 2px solid #fc8181; border-radius: 12px; outline: none;
+      margin-top: 6px; font-family: inherit; resize: vertical;
+    }
+    .ng-box textarea.invalid { border-color: #e53e3e; background: #fff5f5; }
+    .modal-msg { color: #c53030; font-size: 13px; font-weight: 600; min-height: 18px; margin-bottom: 10px; text-align: center; }
     .check-cn { font-size: 15px; font-weight: 600; color: #2d3748; display: block; }
     .check-vn { font-size: 12px; color: #a0aec0; margin-top: 3px; display: block; }
 
@@ -215,6 +233,11 @@
     <div class="modal-type-badge" id="modal-type-badge"></div>
     <div class="checklist-label">Danh mục kiểm tra</div>
     <div class="check-items" id="check-items"></div>
+    <div class="ng-box" id="ng-box">
+      <label for="ng-reason">Lý do NG（bắt buộc）/ NG 原因（必填）</label>
+      <textarea id="ng-reason" placeholder="Mô tả vấn đề / 說明異常狀況"></textarea>
+    </div>
+    <div class="modal-msg" id="modal-msg"></div>
     <div class="modal-btn-row">
       <button class="btn-cancel" onclick="closeModal()">Hủy</button>
       <button class="btn-submit" onclick="submitChecklist()">Xác nhận ✓</button>
@@ -225,6 +248,8 @@
 <script>
   const SHEET_URL = 'https://script.google.com/macros/s/AKfycby7ycf25_8u6JjjQeakdzridWWJhOI5HshAcS0pxExMlTT9Wv9gnZl23se7ci8Cg-6zQA/exec';
   const DEBOUNCE_MS = 2000;
+  const UPLOAD_TIMEOUT_MS = 15000;
+  const IDLE_MSG = 'Hướng camera vào mã QR';
 
   const CHECKLISTS = {
     '消防栓': [
@@ -241,18 +266,25 @@
   let lastCode = '';
   let lastTime = 0;
   let whitelist = [];
+  let whitelistLoaded = false;
   let pendingLocation = '';
   let pendingType = '';
+  let answers = [];       // 目前 modal 的作答：true=OK / false=NG / null=未選
+  let syncing = false;
 
   // ── 白名單 ──
   async function loadWhitelist() {
     const cached = localStorage.getItem('whitelist_cache');
-    if (cached) whitelist = JSON.parse(cached);
+    if (cached) {
+      whitelist = JSON.parse(cached).map(v => String(v).trim());
+      whitelistLoaded = true;
+    }
     try {
       const res = await fetch(SHEET_URL + '?action=whitelist');
       const json = await res.json();
-      if (json.status === 'ok' && json.whitelist) {
-        whitelist = json.whitelist;
+      if (json.status === 'ok' && Array.isArray(json.whitelist)) {
+        whitelist = json.whitelist.map(v => String(v).trim());
+        whitelistLoaded = true;
         localStorage.setItem('whitelist_cache', JSON.stringify(whitelist));
       }
     } catch (e) { /* 使用快取版本 */ }
@@ -260,8 +292,9 @@
 
   // ── 啟動 ──
   function startInspection() {
-    const name = document.getElementById('inspector-input').value.trim();
-    if (!name) { document.getElementById('inspector-input').focus(); return; }
+    const input = document.getElementById('inspector-input');
+    const name = input.value.trim();
+    if (!name) { input.focus(); return; }
     localStorage.setItem('inspector', name);
     document.getElementById('name-display').textContent = name;
     showScreen('scan-screen');
@@ -293,17 +326,28 @@
     ).catch(() => setStatus('error', 'Không thể mở camera, vui lòng kiểm tra quyền truy cập'));
   }
 
-  // ── 掃描成功 ──
-  function onScan(text) {
-    const now = Date.now();
-    if (text === lastCode && now - lastTime < DEBOUNCE_MS) return;
-    if (now - lastTime < 800) return;
-    lastCode = text;
-    lastTime = now;
+  function flash(type, msg, ms) {
+    setStatus(type, msg);
+    setTimeout(() => setStatus('idle', IDLE_MSG), ms || 3000);
+  }
 
-    if (whitelist.length > 0 && !whitelist.includes(text)) {
-      setStatus('error', 'Mã QR này không có trong danh sách kiểm tra');
-      setTimeout(() => setStatus('idle', 'Hướng camera vào mã QR'), 3000);
+  // ── 掃描成功 ──
+  function onScan(raw) {
+    const now = Date.now();
+    if (raw === lastCode && now - lastTime < DEBOUNCE_MS) return;
+    if (now - lastTime < 800) return;
+    lastCode = raw;
+    lastTime = now;
+    const text = raw.trim();
+
+    // 白名單還沒載入：擋下，不放行
+    if (!whitelistLoaded) {
+      flash('warn', 'Đang tải danh sách…');
+      loadWhitelist();
+      return;
+    }
+    if (!whitelist.includes(text)) {
+      flash('error', 'Mã QR này không có trong danh sách kiểm tra');
       return;
     }
 
@@ -311,15 +355,13 @@
     if (text.startsWith('消防栓')) type = '消防栓';
     else if (text.startsWith('滅火器')) type = '滅火器';
     else {
-      setStatus('error', 'Không nhận dạng được loại thiết bị');
-      setTimeout(() => setStatus('idle', 'Hướng camera vào mã QR'), 3000);
+      flash('error', 'Không nhận dạng được loại thiết bị');
       return;
     }
 
-    const already = getLogs().find(r => r.location === text);
+    const already = getLogs().find(r => r.location === text && !r.rejected);
     if (already) {
-      setStatus('warn', `⚠ Điểm này đã kiểm tra lúc ${already.timestamp.slice(-8)} hôm nay`);
-      setTimeout(() => setStatus('idle', 'Hướng camera vào mã QR'), 3500);
+      flash('warn', `⚠ Điểm này đã kiểm tra lúc ${already.timestamp.slice(-8)} hôm nay`, 3500);
       return;
     }
 
@@ -337,32 +379,71 @@
     badge.className = 'modal-type-badge ' + (type === '消防栓' ? 'hydrant' : 'extinguisher');
 
     const items = CHECKLISTS[type];
+    answers = items.map(() => null);
     document.getElementById('check-items').innerHTML = items.map((item, i) => `
-      <label class="check-item">
-        <input type="checkbox" id="chk-${i}">
-        <div>
-          <span class="check-cn">${esc(item.cn)}</span>
-          <span class="check-vn">${esc(item.vn)}</span>
+      <div class="check-item" id="item-${i}">
+        <span class="check-cn">${esc(item.cn)}</span>
+        <span class="check-vn">${esc(item.vn)}</span>
+        <div class="ans-row">
+          <button type="button" class="ans-btn ok" id="ok-${i}" onclick="setAnswer(${i}, true)">OK ✓</button>
+          <button type="button" class="ans-btn ng" id="ng-${i}" onclick="setAnswer(${i}, false)">NG ✗</button>
         </div>
-      </label>
+      </div>
     `).join('');
+
+    const reason = document.getElementById('ng-reason');
+    reason.value = '';
+    reason.classList.remove('invalid');
+    document.getElementById('ng-box').classList.remove('active');
+    document.getElementById('modal-msg').textContent = '';
 
     document.getElementById('checklist-modal').classList.add('active');
     try { scanner.pause(true); } catch(e) {}
+  }
+
+  function setAnswer(i, val) {
+    answers[i] = val;
+    const item = document.getElementById(`item-${i}`);
+    item.classList.remove('missing', 'ok', 'ng');
+    item.classList.add(val ? 'ok' : 'ng');
+    document.getElementById(`ok-${i}`).classList.toggle('selected', val === true);
+    document.getElementById(`ng-${i}`).classList.toggle('selected', val === false);
+    document.getElementById('ng-box').classList.toggle('active', answers.includes(false));
+    document.getElementById('modal-msg').textContent = '';
   }
 
   function closeModal() {
     document.getElementById('checklist-modal').classList.remove('active');
     pendingLocation = '';
     pendingType = '';
+    answers = [];
     lastCode = '';
     lastTime = 0;
     try { scanner.resume(); } catch(e) {}
   }
 
   function submitChecklist() {
-    const items = CHECKLISTS[pendingType];
-    const checklist = items.map((_, i) => document.getElementById(`chk-${i}`).checked);
+    const msg = document.getElementById('modal-msg');
+
+    // 1. 每項都要選
+    const missing = answers.map((a, i) => a === null ? i : -1).filter(i => i >= 0);
+    if (missing.length > 0) {
+      missing.forEach(i => document.getElementById(`item-${i}`).classList.add('missing'));
+      msg.textContent = 'Vui lòng chọn OK / NG cho tất cả các mục（請每一項都選 OK 或 NG）';
+      document.getElementById(`item-${missing[0]}`).scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
+    // 2. 有 NG 就要填原因（至少 2 個字）
+    const hasNg = answers.includes(false);
+    const reasonEl = document.getElementById('ng-reason');
+    const ngReason = hasNg ? reasonEl.value.trim() : '';
+    if (hasNg && ngReason.length < 2) {
+      reasonEl.classList.add('invalid');
+      reasonEl.focus();
+      msg.textContent = 'Vui lòng nhập lý do NG（請填寫 NG 原因，至少 2 個字）';
+      return;
+    }
 
     const ts = new Date().toLocaleString('zh-TW', {
       timeZone: 'Asia/Ho_Chi_Minh',
@@ -373,11 +454,12 @@
 
     const record = {
       id: Date.now(),
-      inspector: localStorage.getItem('inspector') || '未知',
+      inspector: localStorage.getItem('inspector') || '',
       location: pendingLocation,
       type: pendingType,
       timestamp: ts,
-      checklist,
+      answers: answers.slice(),
+      ngReason,
       synced: false
     };
 
@@ -404,16 +486,18 @@
     return JSON.parse(localStorage.getItem(todayKey()) || '[]');
   }
 
-  function markSynced(id) {
+  function updateRecord(id, patch) {
     const logs = getLogs();
     const item = logs.find(r => r.id === id);
-    if (item) { item.synced = true; localStorage.setItem(todayKey(), JSON.stringify(logs)); }
+    if (item) { Object.assign(item, patch); localStorage.setItem(todayKey(), JSON.stringify(logs)); }
     renderLog();
     updatePendingBadge();
   }
 
+  function isPending(r) { return !r.synced && !r.rejected; }
+
   function getPendingCount() {
-    return getLogs().filter(r => !r.synced).length;
+    return getLogs().filter(isPending).length;
   }
 
   function updatePendingBadge() {
@@ -428,37 +512,63 @@
   }
 
   // ── 上傳 ──
+  // 只送伺服器需要的欄位（不送 synced / rejected 等本機狀態）
+  function toPayload(r) {
+    const p = { id: r.id, inspector: r.inspector, location: r.location, type: r.type, timestamp: r.timestamp };
+    if (Array.isArray(r.answers)) {
+      p.answers = r.answers;
+      p.ngReason = r.ngReason || '';
+      p.checklist = r.answers;  // 相容舊版後端（Apps Script 還沒更新時也能寫入）
+    } else p.checklist = r.checklist;  // 舊版記錄
+    return p;
+  }
+
   async function upload(record) {
     if (!navigator.onLine) {
-      setStatus('warn', `Ngoại tuyến, đã lưu máy (chờ đồng bộ ${getPendingCount()} bản ghi)`);
-      setTimeout(() => setStatus('idle', 'Hướng camera vào mã QR'), 3000);
+      flash('warn', `Ngoại tuyến, đã lưu máy (chờ đồng bộ ${getPendingCount()} bản ghi)`);
       return;
     }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), UPLOAD_TIMEOUT_MS);
     try {
       const res = await fetch(SHEET_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify(record)
+        body: JSON.stringify(toPayload(record)),
+        signal: ctrl.signal
       });
       const json = await res.json();
       if (json.status === 'ok') {
-        markSynced(record.id);
+        updateRecord(record.id, { synced: true });
         setStatus('success', `☁ Đã tải lên: ${record.location}`);
+      } else if (json.status === 'rejected') {
+        // 驗證不過：停止重試，列表顯示紅點
+        updateRecord(record.id, { rejected: true, rejectReason: json.message || '' });
+        setStatus('error', `✗ Bị từ chối: ${json.message || ''}`);
       } else {
         setStatus('error', `⚠ Tải lên thất bại: ${json.message || 'Lỗi không xác định'}`);
       }
     } catch {
+      // 逾時或網路錯誤：保留 pending，之後重送（後端用記錄ID去重，重送安全）
       setStatus('warn', `Lỗi mạng, đã lưu máy (chờ đồng bộ ${getPendingCount()} bản ghi)`);
+    } finally {
+      clearTimeout(timer);
     }
-    setTimeout(() => setStatus('idle', 'Hướng camera vào mã QR'), 3500);
+    setTimeout(() => setStatus('idle', IDLE_MSG), 3500);
   }
 
   async function syncPending() {
-    const pending = getLogs().filter(r => !r.synced);
-    if (pending.length === 0) return;
-    setStatus('sending', `Đang đồng bộ ${pending.length} bản ghi...`);
-    for (const record of pending) {
-      await upload(record);
+    if (syncing) return;
+    syncing = true;
+    try {
+      const pending = getLogs().filter(isPending);
+      if (pending.length === 0) return;
+      setStatus('sending', `Đang đồng bộ ${pending.length} bản ghi...`);
+      for (const record of pending) {
+        await upload(record);
+      }
+    } finally {
+      syncing = false;
     }
   }
 
@@ -479,7 +589,7 @@
     localStorage.removeItem(todayKey());
     renderLog();
     updatePendingBadge();
-    setStatus('idle', 'Hướng camera vào mã QR');
+    setStatus('idle', IDLE_MSG);
   }
 
   window.addEventListener('online', syncPending);
@@ -491,19 +601,26 @@
     document.getElementById('scan-count').textContent = logs.length;
 
     if (logs.length === 0) {
-      list.innerHTML = '<div class="empty-state">尚未掃描任何點位</div>';
+      list.innerHTML = '<div class="empty-state">Chưa quét điểm nào</div>';
       return;
     }
-    list.innerHTML = logs.map(r => `
+    list.innerHTML = logs.map(r => {
+      const marks = r.answers || r.checklist || [];
+      const ng = marks.includes(false);
+      const dot = r.rejected ? 'rejected' : r.synced ? 'ok' : 'wait';
+      const title = r.rejected ? '被拒絕' : r.synced ? '已同步' : '等待同步';
+      return `
       <div class="log-item">
         <div>
           <div class="log-location">${esc(r.location)}</div>
           <div class="log-type">${esc(r.type || '')}</div>
+          ${ng ? `<div class="log-ng">NG${r.ngReason ? '：' + esc(r.ngReason) : ''}</div>` : ''}
+          ${r.rejected ? `<div class="log-reject">✗ ${esc(r.rejectReason || 'Bị từ chối')}</div>` : ''}
           <div class="log-time">${esc(r.timestamp)}</div>
         </div>
-        <div class="sync-dot ${r.synced ? 'ok' : 'wait'}" title="${r.synced ? '已同步' : '等待同步'}"></div>
-      </div>
-    `).join('');
+        <div class="sync-dot ${dot}" title="${title}"></div>
+      </div>`;
+    }).join('');
   }
 
   function setStatus(type, msg) {
@@ -513,7 +630,7 @@
   }
 
   function esc(s) {
-    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
 
   // ── 初始化 ──
